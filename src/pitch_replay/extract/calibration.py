@@ -6,10 +6,10 @@ from pathlib import Path
 from typing import Protocol
 import cv2
 import numpy as np
+from ..pitch import PitchLayout, PitchSpec, read_layout, spec_for
 from ..tracking import Segment
 from .video import VideoReader
 from .homography import CalibrationError, fit_homography, project
-from .pitch_model import landmarks
 
 
 @dataclass
@@ -33,6 +33,11 @@ class Calibration:
     pitch_length: float
     pitch_width: float
     keyframes: list[Keyframe]
+    pitch: PitchLayout = PitchLayout()
+
+    @property
+    def spec(self) -> PitchSpec:
+        return spec_for(self.pitch, self.pitch_length, self.pitch_width)
 
 
 def save_calibration(c: Calibration, path: Path) -> None:
@@ -54,9 +59,10 @@ def load_calibration(path: Path) -> Calibration:
             )
             for k in data["keyframes"]
         ]
+        data["pitch"] = read_layout(data.get("pitch"))
         c = Calibration(**data)
         # Incomplete click sessions are valid files; extraction validates their fits.
-        table = landmarks(c.pitch_length, c.pitch_width)
+        table = c.spec.landmarks()
         for k in c.keyframes:
             for name, point in k.points.items():
                 if (
@@ -75,7 +81,7 @@ def load_calibration(path: Path) -> Calibration:
 def validate_calibration(c):
     if not np.isfinite(c.fps) or c.fps <= 0:
         raise CalibrationError("calibration fps must be positive")
-    table = landmarks(c.pitch_length, c.pitch_width)
+    table = c.spec.landmarks()
     if not c.keyframes:
         raise CalibrationError("calibration has no keyframes")
     fitted = {}

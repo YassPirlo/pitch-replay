@@ -10,6 +10,7 @@ from kloppy.exceptions import KloppyError
 
 from .export import render_video
 from .importers import import_open_data
+from .pitch import PRESETS
 from .renderer import RenderOptions
 from .stats import summary
 from .synthetic import synthetic_clip
@@ -74,6 +75,22 @@ def _parser():
         p.add_argument("--end", type=float)
         if command == "calibrate":
             p.add_argument("--every", type=float, default=4.0)
+            p.add_argument("--pitch", choices=PRESETS)
+            p.add_argument(
+                "--pitch-length", type=float, help="full-size pitch length in metres"
+            )
+            p.add_argument(
+                "--pitch-width", type=float, help="full-size pitch width in metres"
+            )
+            p.add_argument(
+                "--near-limit", type=float, help="7v7-half: y of the near match limit"
+            )
+            p.add_argument(
+                "--goal-centre", type=float, help="7v7-half: y of the small goals"
+            )
+            p.add_argument(
+                "--goal-width", type=float, help="7v7-half: small-goal width"
+            )
         else:
             group = p.add_mutually_exclusive_group(required=True)
             group.add_argument("--calibration", type=Path)
@@ -103,9 +120,19 @@ def _extract_command(args):
     # Read the video first so an invalid source has one clear diagnostic.
     with VideoReader(args.video, args.start, args.end) as reader:
         if args.command == "calibrate":
-            from .extract.calibrate_ui import _run_calibrate
+            from .extract.calibrate_ui import _run_calibrate, resolve_pitch
+            from .extract.calibration import load_calibration
 
-            _run_calibrate(reader, args.o, args.every)
+            pitch = resolve_pitch(
+                load_calibration(args.o) if args.o.exists() else None,
+                args.pitch,
+                args.pitch_length,
+                args.pitch_width,
+                args.near_limit,
+                args.goal_centre,
+                args.goal_width,
+            )
+            _run_calibrate(reader, args.o, args.every, pitch=pitch)
             return
     fps = reader.info.fps
     from .extract.calibration import load_calibration, KeyframeFlowMapper
