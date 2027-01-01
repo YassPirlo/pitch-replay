@@ -5,6 +5,7 @@ import math
 import numpy as np
 import pandas as pd
 
+from .pitch import PLAYER_MARGIN_M
 from .tracking import Clip
 
 SPRINT_THRESHOLD_MPS = 7.0
@@ -112,14 +113,18 @@ def heatmap(clip: Clip, role: str, cell_m: float = 1.0) -> np.ndarray:
         raise ValueError("cell_m must be positive")
     df = _usable_rows(clip)
     df = df.loc[df.role == role]
-    length, width = clip.meta.pitch_length, clip.meta.pitch_width
+    spec = clip.meta.spec
+    far, near = spec.play_y
+    length, width = spec.length, near - far
+    if spec.is_half:
+        # Players standing on the line count in the cell next to it.
+        df = df.loc[spec.contains(df.x, df.y, PLAYER_MARGIN_M)]
+        df = df.assign(x=df.x.clip(-length / 2, length / 2), y=df.y.clip(far, near))
     xedges = (
         np.minimum(np.arange(math.ceil(length / cell_m) + 1) * cell_m, length)
         - length / 2
     )
-    yedges = (
-        np.minimum(np.arange(math.ceil(width / cell_m) + 1) * cell_m, width) - width / 2
-    )
+    yedges = np.minimum(np.arange(math.ceil(width / cell_m) + 1) * cell_m, width) + far
     return np.histogram2d(df.y, df.x, bins=(yedges, xedges))[0].astype("int64")
 
 
@@ -325,11 +330,14 @@ def _keeper_excluded(points, sign, meta):
     depth = sign * points[:, 0]
     order = np.argsort(depth)
     i, j = order[:2]
-    if (
-        0 <= depth[i] + meta.pitch_length / 2 <= 16.5
+    spec = meta.spec
+    in_zone = (
+        spec.near_goal(*points[i], -sign)
+        if spec.is_half
+        else 0 <= depth[i] + meta.pitch_length / 2 <= 16.5
         and abs(points[i, 1]) <= 20.16
-        and depth[j] - depth[i] >= 3
-    ):
+    )
+    if in_zone and depth[j] - depth[i] >= 3:
         return np.delete(points, i, axis=0)
     return points
 
@@ -416,11 +424,12 @@ def _line(clip, frame, points, sign):
         return None
     x = points[np.argmin(sign * points[:, 0]), 0]
     polygon = clip.visible_polygon(frame)
-    edge = clip.meta.pitch_width / 2 - 0.5
+    far, near = clip.meta.spec.play_y
     if (
         polygon is None
         or not _inside(
-            polygon, np.array([[x - sign * 5, -edge], [x - sign * 5, edge]])
+            polygon,
+            np.array([[x - sign * 5, far + 0.5], [x - sign * 5, near - 0.5]]),
         ).all()
     ):
         return None
@@ -442,14 +451,14 @@ def _control(clip, frame, cell_m, points):
     polygon = clip.visible_polygon(frame)
     if polygon is None:
         return None
-    nx, ny = (
-        round(clip.meta.pitch_length / cell_m),
-        round(clip.meta.pitch_width / cell_m),
-    )
+    far, near = clip.meta.spec.play_y
+    width = near - far
+    nx, ny = round(clip.meta.pitch_length / cell_m), round(width / cell_m)
     if nx < 1 or ny < 1:
         raise ValueError("cell size exceeds pitch dimensions")
     xs = ((np.arange(nx, dtype=np.float32) + 0.5) / nx - 0.5) * clip.meta.pitch_length
-    ys = ((np.arange(ny, dtype=np.float32) + 0.5) / ny - 0.5) * clip.meta.pitch_width
+    ys = ((np.arange(ny, dtype=np.float32) + 0.5) / ny - 0.5) * width
+    ys += (near + far) / 2
     distances = [
         np.min(
             (xs[None, :, None] - p[:, 0]) ** 2 + (ys[:, None, None] - p[:, 1]) ** 2,

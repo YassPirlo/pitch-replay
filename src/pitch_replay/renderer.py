@@ -126,11 +126,12 @@ class Renderer:
             if opts.compact_hud
             else min(available * 0.055, height * 0.10)
         )
+        top, bottom = self.clip.meta.spec.extent_y
         scale = min(
             (available - 2 * margin) / self.clip.meta.pitch_length,
-            (height - 2 * margin) / self.clip.meta.pitch_width,
+            (height - 2 * margin) / (bottom - top),
         )
-        return available / 2, height / 2, scale, available
+        return available / 2, height / 2 - (top + bottom) / 2 * scale, scale, available
 
     def pitch_to_px(
         self, x: float, y: float, opts: RenderOptions
@@ -172,6 +173,40 @@ class Renderer:
             text = text + "…" if text else ""
         self._text(canvas, text, x, y, size, colour, mono)
 
+    def _play_rect(self, opts):
+        spec = self.clip.meta.spec
+        far, near = spec.play_y
+        return skia.Rect.MakeLTRB(
+            *self.pitch_to_px(-spec.length / 2, far, opts),
+            *self.pitch_to_px(spec.length / 2, near, opts),
+        )
+
+    def _draw_half_pitch(self, canvas, scale):
+        """Play area first; the full-size markings are only faint decoration."""
+        spec = self.clip.meta.spec
+        half, (far, near) = spec.length / 2, spec.play_y
+        top, bottom = spec.extent_y
+        canvas.drawRect(
+            skia.Rect.MakeLTRB(-half, top, half, bottom), _paint(_colour("#12291F"))
+        )
+        for i in range(10):
+            canvas.drawRect(
+                skia.Rect.MakeXYWH(-half + i * half / 5, far, half / 5, near - far),
+                _paint(_colour("#183D35" if i % 2 else "#1C443B")),
+            )
+
+        def draw(lines, paint):
+            for points in lines:
+                path = skia.Path()
+                path.addPoly([(float(x), float(y)) for x, y in points], False)
+                canvas.drawPath(path, paint)
+
+        faint = _paint(_colour("#A2BFB2", 0.28), max(0.10, 1 / scale))
+        draw(spec.markings(), faint)
+        canvas.drawRect(skia.Rect.MakeLTRB(-3.66, far - 1.2, 3.66, far), faint)
+        canvas.drawCircle(0, far + 11, 0.22, _paint(_colour("#D2E1D8", 0.35)))
+        draw(spec.play_lines(), _paint(_colour("#E4F0E9"), max(0.18, 2 / scale)))
+
     def _pitch_layer(self, opts):
         key = (opts.width, opts.height, opts.hud, opts.compact_hud)
         if key in self._static:
@@ -184,6 +219,16 @@ class Renderer:
         canvas.save()
         canvas.translate(cx, cy)
         canvas.scale(scale, scale)
+        if self.clip.meta.spec.is_half:
+            self._draw_half_pitch(canvas, scale)
+        else:
+            self._draw_full_pitch(canvas, scale, length, width)
+        canvas.restore()
+        # Only retain the current geometry, avoiding growth while resizing.
+        self._static = {key: surface.makeImageSnapshot()}
+        return self._static[key]
+
+    def _draw_full_pitch(self, canvas, scale, length, width):
         rect = skia.Rect.MakeLTRB(-length / 2, -width / 2, length / 2, width / 2)
         canvas.drawRect(rect, _paint(_colour("#183D35")))
         for i in range(10):
@@ -230,10 +275,6 @@ class Renderer:
                     else 270
                 )
                 canvas.drawArc(oval, start, 90, False, line)
-        canvas.restore()
-        # Only retain the current geometry, avoiding growth while resizing.
-        self._static = {key: surface.makeImageSnapshot()}
-        return self._static[key]
 
     def _heat_layer(self, role):
         if role not in self._heat_images:
@@ -253,14 +294,7 @@ class Renderer:
         cx, cy, scale, available = self._geometry(opts)
         unit = min(opts.width / 1920, opts.height / 1080)
         radius = max(3, 8 * unit)
-        pitch_rect = skia.Rect.MakeLTRB(
-            *self.pitch_to_px(
-                -self.clip.meta.pitch_length / 2, -self.clip.meta.pitch_width / 2, opts
-            ),
-            *self.pitch_to_px(
-                self.clip.meta.pitch_length / 2, self.clip.meta.pitch_width / 2, opts
-            ),
-        )
+        pitch_rect = self._play_rect(opts)
         if opts.heatmap in ("home", "away"):
             canvas.drawImageRect(
                 self._heat_layer(opts.heatmap),
@@ -431,8 +465,9 @@ class Renderer:
             colour = self.colours[role]
             paint = _paint(_colour(colour, 0.9), max(1, 2 * u))
             paint.setPathEffect(skia.DashPathEffect.Make([8.0, 6.0], 0))
-            p0 = self.pitch_to_px(x, -self.clip.meta.pitch_width / 2, opts)
-            p1 = self.pitch_to_px(x, self.clip.meta.pitch_width / 2, opts)
+            far, near = self.clip.meta.spec.play_y
+            p0 = self.pitch_to_px(x, far, opts)
+            p1 = self.pitch_to_px(x, near, opts)
             canvas.drawLine(*p0, *p1, paint)
             suffix = (
                 "*"
