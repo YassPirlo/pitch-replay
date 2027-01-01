@@ -5,6 +5,7 @@ from pathlib import Path
 import os
 import cv2
 import numpy as np
+from ..pitch import PitchSpec
 from .video import VideoInfo, VideoReader
 from .pitch_model import LANDMARKS, landmarks
 from .calibration import (
@@ -249,29 +250,7 @@ class CalibrationSession:
 
 
 def template_lines(length=105.0, width=68.0):
-    lines = [
-        [
-            (-length / 2, -width / 2),
-            (length / 2, -width / 2),
-            (length / 2, width / 2),
-            (-length / 2, width / 2),
-            (-length / 2, -width / 2),
-        ],
-        [(0, -width / 2), (0, width / 2)],
-    ]
-    angles = np.linspace(0, 2 * np.pi, 100)
-    lines.append(np.column_stack((9.15 * np.cos(angles), 9.15 * np.sin(angles))))
-    for s in (-1, 1):
-        for d, w in ((16.5, 20.16), (5.5, 9.16)):
-            lines.append(
-                [
-                    (s * length / 2, -w),
-                    (s * (length / 2 - d), -w),
-                    (s * (length / 2 - d), w),
-                    (s * length / 2, w),
-                ]
-            )
-    return lines
+    return PitchSpec(length=length, width=width).markings()
 
 
 def preplace(session, reader, previous):

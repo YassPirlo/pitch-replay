@@ -10,6 +10,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .pitch import PitchLayout, PitchSpec, read_layout, spec_for
+
 ROLES = ("home", "away", "referee", "ball", "unknown")
 FORMAT_VERSION = 1
 DEFAULT_TEAM_COLOURS = {"home": "#E63946", "away": "#2A6FDB"}
@@ -85,6 +87,11 @@ class MatchMeta:
     source_video: str | None = None
     video_start_s: float = 0.0
     home_attacks: str | None = None
+    pitch: PitchLayout = PitchLayout()
+
+    @property
+    def spec(self) -> PitchSpec:
+        return spec_for(self.pitch, self.pitch_length, self.pitch_width)
 
 
 def validate_frames(frames: pd.DataFrame, meta: MatchMeta) -> pd.DataFrame:
@@ -96,6 +103,10 @@ def validate_frames(frames: pd.DataFrame, meta: MatchMeta) -> pd.DataFrame:
         raise TrackingFormatError("fps must be positive and n_frames nonnegative")
     if not all(np.isfinite(v) and v > 0 for v in (meta.pitch_length, meta.pitch_width)):
         raise TrackingFormatError("pitch dimensions must be positive")
+    try:
+        meta.spec
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise TrackingFormatError(f"invalid pitch: {exc}") from exc
     for segment in meta.segments:
         if segment.reason not in (None, "shot", "mapping"):
             raise TrackingFormatError("segment reason must be shot, mapping or null")
@@ -147,6 +158,7 @@ def validate_view(view: pd.DataFrame, meta: MatchMeta) -> pd.DataFrame:
     if not {"frame", "polygon"} <= set(view.columns):
         raise TrackingFormatError("view requires frame and polygon columns")
     result = view[["frame", "polygon"]].copy()
+    far, near = meta.spec.play_y
     try:
         f = pd.to_numeric(result.frame, errors="raise")
         if (
@@ -165,10 +177,9 @@ def validate_view(view: pd.DataFrame, meta: MatchMeta) -> pd.DataFrame:
             a = a.reshape(-1, 2)
             if (
                 not np.isfinite(a).all()
-                or (
-                    np.abs(a)
-                    > [meta.pitch_length / 2 + 0.01, meta.pitch_width / 2 + 0.01]
-                ).any()
+                or (np.abs(a[:, 0]) > meta.pitch_length / 2 + 0.01).any()
+                or (a[:, 1] < far - 0.01).any()
+                or (a[:, 1] > near + 0.01).any()
             ):
                 raise ValueError("polygon coordinates outside pitch or nonfinite")
             # Every other vertex must lie on the same side of every edge.
@@ -235,8 +246,8 @@ class Clip:
         if self.view is None:
             if self.meta.source_video is not None:
                 return None
-            l, w = self.meta.pitch_length / 2, self.meta.pitch_width / 2
-            return np.array([[-l, -w], [l, -w], [l, w], [-l, w]])
+            l, (far, near) = self.meta.pitch_length / 2, self.meta.spec.play_y
+            return np.array([[-l, far], [l, far], [l, near], [-l, near]])
         polygon = self._view_index.get(frame)
         return None if polygon is None else np.asarray(polygon).reshape(-1, 2)
 
@@ -270,6 +281,7 @@ def load_clip(folder: Path) -> Clip:
             )
         data["home"] = TeamMeta(**data["home"])
         data["away"] = TeamMeta(**data["away"])
+        data["pitch"] = read_layout(data.get("pitch"))
         data["segments"] = [Segment(**s) for s in data["segments"]]
         clip = Clip(
             MatchMeta(**data),
