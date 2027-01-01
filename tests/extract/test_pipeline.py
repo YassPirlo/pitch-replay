@@ -202,11 +202,13 @@ def test_detection_cache_includes_shot_input(setup, monkeypatch):
 
     cfg.detector.detect = recording
     monkeypatch.setattr(
-        "pitch_replay.extract.pipeline.find_segments", lambda r: [Segment(0, 60, False)]
+        "pitch_replay.extract.pipeline.find_segments",
+        lambda r, **_: [Segment(0, 60, False)],
     )
     assert run_extract(p, out, cfg).frames.empty
     monkeypatch.setattr(
-        "pitch_replay.extract.pipeline.find_segments", lambda r: [Segment(0, 60, True)]
+        "pitch_replay.extract.pipeline.find_segments",
+        lambda r, **_: [Segment(0, 60, True)],
     )
     assert len(run_extract(p, out, cfg).frames) > 0
     assert calls == [[], list(range(61))]
@@ -310,7 +312,9 @@ def test_whole_track_bounds_use_uncensored_projection(setup, monkeypatch):
     monkeypatch.setattr("pitch_replay.extract.pipeline.track_people", lambda *a: tracks)
     monkeypatch.setattr(
         "pitch_replay.extract.pipeline.track_colours",
-        lambda *a: pd.DataFrame([(99, 20, 2, 2)], columns=["track_id", "L", "a", "b"]),
+        lambda *a, **_: pd.DataFrame(
+            [(99, 20, 2, 2)], columns=["track_id", "L", "a", "b"]
+        ),
     )
 
     class Mapper:

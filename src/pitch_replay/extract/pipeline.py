@@ -39,6 +39,7 @@ class ExtractConfig:
     mapper: PitchMapper | None = None
     cache_dir: Path | None = None
     home_attacks: str | None = None
+    min_grass: float = 0.35
 
 
 def _settings(value):
@@ -186,7 +187,9 @@ def run_extract(
             "window": [reader.first, n],
             "fps": fps,
         }
-        shots = stage("segments", lambda: find_segments(reader))
+        shots = stage(
+            "segments", lambda: find_segments(reader, min_grass=config.min_grass)
+        )
         detector = (
             config.detector
             if config.detector is not None
@@ -239,7 +242,7 @@ def run_extract(
                         )
                     ]
             result = (
-                _map_assisted_window(mapper, reader, shots, tracks)
+                _map_assisted_window(mapper, reader, shots, tracks, config.min_grass)
                 if isinstance(mapper, KeyframeFlowMapper)
                 else mapper.map_frames(reader, shots)
             )
@@ -508,7 +511,7 @@ def run_extract(
         return clip
 
 
-def _map_assisted_window(mapper, reader, shots, tracks):
+def _map_assisted_window(mapper, reader, shots, tracks, min_grass):
     """Retain bracketing source anchors, and discover cuts outside the output window."""
     c = mapper.calibration
     first, last = reader.first, reader.first + reader.info.n_frames - 1
@@ -533,7 +536,7 @@ def _map_assisted_window(mapper, reader, shots, tracks):
             shifted, mapper.max_gap_s, mapper.max_extrapolate_s, mapper.max_error_m
         )
         local.boxes = tracks.assign(frame=tracks.frame + first - left)
-        segments = find_segments(extended)
+        segments = find_segments(extended, min_grass=min_grass)
         mapped = local.map_frames(extended, segments)
         return mapped[first - left : first - left + reader.info.n_frames]
 

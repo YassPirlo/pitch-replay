@@ -105,6 +105,12 @@ def _parser():
                 "--device", choices=["auto", "mps", "cuda", "cpu"], default="auto"
             )
             p.add_argument("--no-cache", action="store_true")
+            p.add_argument(
+                "--min-grass",
+                type=float,
+                default=0.35,
+                help="smallest grass share (0-1) of a usable shot",
+            )
             p.add_argument("--home-attacks", choices=["left", "right"])
     return parser
 
@@ -112,6 +118,8 @@ def _parser():
 def _extract_command(args):
     if not args.video.is_file():
         raise ValueError(f"Unreadable video: {args.video}")
+    if args.command == "extract" and not 0 <= args.min_grass <= 1:
+        raise ValueError("--min-grass must be between 0 and 1")
     from .extract import require_extract
 
     require_extract()
@@ -166,6 +174,7 @@ def _extract_command(args):
         detector,
         mapper,
         home_attacks=args.home_attacks,
+        min_grass=args.min_grass,
     )
 
     def progress(stage, i, n):
