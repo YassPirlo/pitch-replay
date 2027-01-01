@@ -1,7 +1,8 @@
 """Extraction orchestration; only the Clip contract crosses into the viewer."""
 
 from collections.abc import Callable
-from dataclasses import dataclass, asdict, is_dataclass
+from copy import copy
+from dataclasses import dataclass, asdict, is_dataclass, replace
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -10,6 +11,7 @@ import shutil
 import time
 import numpy as np
 import pandas as pd
+from ..pitch import PLAYER_MARGIN_M, PitchLayout, PitchSpec
 from ..tracking import Clip, MatchMeta, TeamMeta, Segment, FRAME_COLUMNS, save_clip
 from .video import VideoReader
 from .shots import find_segments
@@ -83,6 +85,23 @@ def _key(*parts):
     return sha256(json.dumps(_settings(parts), sort_keys=True).encode()).hexdigest()[
         :32
     ]
+
+
+def _mapping_settings(mapper):
+    """The movable play area never affects the mapping, so leave it out of its key."""
+    if not isinstance(mapper, KeyframeFlowMapper):
+        return mapper
+    result = copy(mapper)
+    c = mapper.calibration
+    result.calibration = replace(c, pitch=PitchLayout(c.pitch.name))
+    return result
+
+
+def _pitch_spec(mapper):
+    c = getattr(mapper, "calibration", None)
+    return getattr(c, "spec", None) or PitchSpec(
+        length=getattr(c, "pitch_length", 105.0), width=getattr(c, "pitch_width", 68.0)
+    )
 
 
 def mapping_segments(mappings, shots):
@@ -197,13 +216,14 @@ def run_extract(
             mapper.boxes = tracks
         mapping_key = _key(
             source,
-            mapper,
+            _mapping_settings(mapper),
             shots,
             tracks,
             Path(__file__).with_name("calibration.py").read_text(),
             Path(__file__).with_name("auto_pitch.py").read_text(),
             Path(__file__).with_name("homography.py").read_text(),
             Path(__file__).with_name("pitch_model.py").read_text(),
+            Path(__file__).parent.with_name("pitch.py").read_text(),
         )
         map_path = cache / f"mappings-{mapping_key}.npz"
 
@@ -248,11 +268,11 @@ def run_extract(
             return result
 
         mappings = stage("pitch mapping", mapping)
-        length = getattr(getattr(mapper, "calibration", None), "pitch_length", 105.0)
-        width = getattr(getattr(mapper, "calibration", None), "pitch_width", 68.0)
+        spec = _pitch_spec(mapper)
+        length, width = spec.length, spec.width
         view_path = (
             cache
-            / f"view-{_key(mapping_key, length, width, Path(__file__).with_name('homography.py').read_text())}.parquet"
+            / f"view-{_key(mapping_key, length, spec.play_y, Path(__file__).with_name('homography.py').read_text())}.parquet"
         )
 
         def camera_view():
@@ -263,7 +283,12 @@ def run_extract(
                 if not m.usable:
                     continue
                 polygon = visible_polygon(
-                    m.H, reader.info.width, reader.info.height, length, width
+                    m.H,
+                    reader.info.width,
+                    reader.info.height,
+                    length,
+                    width,
+                    spec.play_y[1],
                 )
                 if polygon is not None:
                     rows.append((f, polygon.astype("float32").ravel()))
@@ -288,8 +313,6 @@ def run_extract(
             if s.usable
             for f in range(s.start_frame, s.end_frame + 1)
         }
-        length = getattr(getattr(mapper, "calibration", None), "pitch_length", 105.0)
-        width = getattr(getattr(mapper, "calibration", None), "pitch_width", 68.0)
 
         def positions():
             rows = []
@@ -334,14 +357,14 @@ def run_extract(
 
         pos = stage("projection", positions)
         colour_key = _key(
-            source, tracks, Path(__file__).with_name("teams.py").read_text()
+            source, tracks, spec.name, Path(__file__).with_name("teams.py").read_text()
         )
         colour_path = cache / f"colours-{colour_key}.parquet"
 
         def sample_colours():
             if colour_path.exists():
                 return pd.read_parquet(colour_path)
-            sampled = track_colours(tracks, reader)
+            sampled = track_colours(tracks, reader, spec=spec)
             _atomic_parquet(sampled, colour_path)
             return sampled
 
@@ -356,20 +379,19 @@ def run_extract(
                 right_on="track_id",
                 suffixes=("", "_image"),
             )
-            return assign_roles(colour[["track_id", "L", "a", "b"]], pos, length, width)
+            return assign_roles(colour[["track_id", "L", "a", "b"]], pos, spec=spec)
 
         roles, colours = stage("roles", teams)
         # Preserve all finite projections for whole-track off-pitch evidence;
         # only censor individual rows after tracks have been accepted.
         pos = pos.loc[
             pos.track_id.isin(roles.track_id)
-            & (pos.x.abs() <= length / 2 + 2)
-            & (pos.y.abs() <= width / 2 + 2)
+            & spec.contains(pos.x, pos.y, PLAYER_MARGIN_M if spec.is_half else 2)
         ].copy()
         stitched = stage("stitching", lambda: stitch_tracks(pos, roles, fps))
         cleaned = stage("clean-up", lambda: clean_tracks(stitched, fps, segments))
         ball_dets = dets.copy(deep=False)
-        ball_dets.attrs.update(pitch_length=length, pitch_width=width)
+        ball_dets.attrs.update(pitch_spec=spec)
         ball = stage("ball", lambda: select_ball(ball_dets, mappings, fps))
         role_by_id = roles.set_index("track_id").role.to_dict()
         rows = []
@@ -402,6 +424,7 @@ def run_extract(
             source_video=str(Path(video).resolve()),
             video_start_s=reader.first / fps,
             home_attacks=config.home_attacks,
+            pitch=spec.layout,
         )
         clip = Clip(meta, pd.DataFrame(rows, columns=FRAME_COLUMNS), view=view)
 
@@ -504,6 +527,7 @@ def _map_assisted_window(mapper, reader, shots, tracks):
                 for k in c.keyframes
                 if left <= k.frame <= right
             ],
+            c.pitch,
         )
         local = KeyframeFlowMapper(
             shifted, mapper.max_gap_s, mapper.max_extrapolate_s, mapper.max_error_m

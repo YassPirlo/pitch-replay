@@ -5,6 +5,7 @@ import numpy as np
 from . import import_ultralytics
 from .calibration import FrameMapping, pitch_grid
 from .homography import CalibrationError, fit_homography, unproject
+from ..pitch import PitchSpec
 from .pitch_model import LANDMARKS
 
 # Ordered by columns from left goal line to right goal line; top/far is -y.
@@ -56,7 +57,13 @@ class KeypointModelMapper:
         keypoint_names: list[str] | None = None,
         min_confidence: float = 0.5,
         smooth_s: float = 0.4,
+        pitch: PitchSpec | None = None,
     ):
+        if pitch is not None and pitch.is_half:
+            raise CalibrationError(
+                f"automatic pitch detection supports 11v11 only, not {pitch.name}; "
+                "use calibrate and --calibration"
+            )
         self.model = import_ultralytics()(str(weights))
         self.weights, self.device = Path(weights), device
         self.keypoint_names = keypoint_names or DEFAULT_KEYPOINT_NAMES

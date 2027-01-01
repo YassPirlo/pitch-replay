@@ -4,13 +4,29 @@ import cv2
 import numpy as np
 import pandas as pd
 from sklearn.cluster import KMeans
+from ..pitch import PLAYER_MARGIN_M, PitchSpec
 from ..tracking import DEFAULT_TEAM_COLOURS
 from .calibration import grass_mask
 from .video import VideoReader
 
 
+# Yellow shirts reach OpenCV hue 36, which the general grass mask also covers.
+HALF_PITCH_GRASS_HUE = 40
+
+
+def _torso_grass(crop, spec):
+    grass = grass_mask(crop) > 0
+    if spec is not None and spec.is_half:
+        hue = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)[:, :, 0]
+        grass &= hue >= HALF_PITCH_GRASS_HUE
+    return grass
+
+
 def track_colours(
-    tracks: pd.DataFrame, reader: VideoReader, samples_per_track: int = 12
+    tracks: pd.DataFrame,
+    reader: VideoReader,
+    samples_per_track: int = 12,
+    spec: PitchSpec | None = None,
 ) -> pd.DataFrame:
     requests = {}
     for tid, g in tracks.groupby("track_id"):
@@ -35,7 +51,7 @@ def track_colours(
             crop = image[y1:y2, x1:x2]
             if crop.size == 0:
                 continue
-            keep = grass_mask(crop) == 0
+            keep = ~_torso_grass(crop, spec)
             if keep.sum() < 2:
                 continue
             lab = cv2.cvtColor(crop.astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
@@ -58,21 +74,21 @@ def assign_roles(
     positions: pd.DataFrame,
     pitch_length: float = 105.0,
     pitch_width: float = 68.0,
+    spec: PitchSpec | None = None,
 ) -> tuple[pd.DataFrame, dict]:
     defaults = {
         "home_colour": DEFAULT_TEAM_COLOURS["home"],
         "away_colour": DEFAULT_TEAM_COLOURS["away"],
     }
     med = positions.groupby("track_id")[["x", "y"]].median()
-    outside = (positions.x.abs() > pitch_length / 2) | (
-        positions.y.abs() > pitch_width / 2
+    spec = spec or PitchSpec(length=pitch_length, width=pitch_width)
+    # Seven-a-side limits are close to substitutes: one margin for every test.
+    row_margin, median_margin = (PLAYER_MARGIN_M,) * 2 if spec.is_half else (0, 0.5)
+    outside = ~pd.Series(
+        spec.contains(positions.x, positions.y, row_margin), index=positions.index
     )
     fraction = outside.groupby(positions.track_id).mean()
-    allowed = med.index[
-        (med.x.abs() <= pitch_length / 2 + 0.5)
-        & (med.y.abs() <= pitch_width / 2 + 0.5)
-        & (fraction <= 0.5)
-    ]
+    allowed = med.index[spec.contains(med.x, med.y, median_margin) & (fraction <= 0.5)]
     c = (
         colours.loc[colours.track_id.isin(allowed)]
         .dropna(subset=["L", "a", "b"])
@@ -146,8 +162,13 @@ def assign_roles(
             assigned[tid] = "referee"
             continue
         if cls == "goalkeeper" or outlier[tid]:
-            x = med.loc[tid, "x"]
-            if cls != "goalkeeper" and pitch_length / 2 - abs(x) > 25:
+            x, y = med.loc[tid, ["x", "y"]]
+            away_from_goals = (
+                not (spec.near_goal(x, y, -1) or spec.near_goal(x, y, 1))
+                if spec.is_half
+                else spec.length / 2 - abs(x) > 25
+            )
+            if cls != "goalkeeper" and away_from_goals:
                 assigned[tid] = "referee"
             else:
                 # Same side as the team's mean formation, regardless of kit colour.

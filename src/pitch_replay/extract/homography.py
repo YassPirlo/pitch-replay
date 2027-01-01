@@ -138,7 +138,12 @@ def fit_homography(image_pts, pitch_pts, ransac_px: float = 6.0) -> HomographyFi
 
 
 def visible_polygon(
-    H_image_to_pitch, image_width, image_height, pitch_length=105.0, pitch_width=68.0
+    H_image_to_pitch,
+    image_width,
+    image_height,
+    pitch_length=105.0,
+    pitch_width=68.0,
+    near_y=None,
 ):
     """Clip the pitch in homogeneous coordinates, including cameras with a horizon."""
     try:
@@ -151,12 +156,13 @@ def visible_polygon(
             P = -P
     except np.linalg.LinAlgError:
         return None
-    return _clip_camera(P, image_width, image_height, pitch_length, pitch_width)
+    near_y = pitch_width / 2 if near_y is None else near_y
+    return _clip_camera(P, image_width, image_height, pitch_length, pitch_width, near_y)
 
 
-def _clip_camera(P, image_width, image_height, pitch_length, pitch_width):
+def _clip_camera(P, image_width, image_height, pitch_length, pitch_width, near_y):
     l, w = pitch_length / 2, pitch_width / 2
-    polygon = np.array([[-l, -w], [l, -w], [l, w], [-l, w]])
+    polygon = np.array([[-l, -w], [l, -w], [l, near_y], [-l, near_y]])
     for plane in (
         P[2],
         P[0],

@@ -2,6 +2,7 @@
 
 import numpy as np
 import pandas as pd
+from ..pitch import PitchSpec
 from .homography import project
 from .calibration import FrameMapping
 
@@ -17,8 +18,10 @@ def select_ball(
 ) -> pd.DataFrame:
     # Dataframe metadata preserves the published call signature while allowing
     # producers to carry their configured regulation-pitch bounds.
-    length = float(dets.attrs.get("pitch_length", 105.0))
-    width = float(dets.attrs.get("pitch_width", 68.0))
+    spec = dets.attrs.get("pitch_spec") or PitchSpec(
+        length=float(dets.attrs.get("pitch_length", 105.0)),
+        width=float(dets.attrs.get("pitch_width", 68.0)),
+    )
     candidates = dets.loc[dets.cls.eq("ball")]
     by_frame = {int(f): g for f, g in candidates.groupby("frame")}
     rows, spans, current, previous_sid = [], [], [], None
@@ -41,16 +44,12 @@ def select_ball(
             xy = np.column_stack(((g.x1 + g.x2) / 2, (g.y1 + g.y2) / 2))
             pitch = project(mappings[f].H, xy)
             for (x, y), conf in zip(pitch, g.confidence):
-                if (
-                    np.isfinite([x, y]).all()
-                    and abs(x) <= length / 2 + 2
-                    and abs(y) <= width / 2 + 2
-                ):
+                if np.isfinite([x, y]).all() and spec.contains(x, y, 2):
                     points.append((f, x, y, float(conf)))
         if not points:
             continue
         arr = np.array(points)
-        spots = np.array([[-length / 2 + 11, 0], [0, 0], [length / 2 - 11, 0]])
+        spots = spec.fixed_spots()
         stationary = np.zeros(len(arr), bool)
         for i, p in enumerate(arr):
             dt = np.abs(arr[:, 0] - p[0]) / fps
