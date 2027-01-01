@@ -41,6 +41,7 @@ provenance are rejected rather than treated as measured.
 
 ```sh
 uv run --no-editable pitch-replay demo --offline --no-view -o build/demo
+uv run --no-editable pitch-replay demo --offline --pitch 7v7-half --no-view -o build/demo7
 uv run --no-editable pitch-replay import metrica --match-id 1 --start 0 --end 60 -o build/open
 uv run --no-editable pitch-replay import skillcorner --match-id 1925299 --start 0 --end 60 -o build/open
 uv run --no-editable pitch-replay view build/demo --control --lines --labels speed
@@ -161,6 +162,13 @@ turns can be reduced by smoothing. Selected-track sprint counts cover the
 whole clip and are labelled accordingly. All new statistics use home/away
 observations only; unknowns, referees, balls and carried positions contribute
 nothing.
+
+## Seven-a-side on half a pitch
+
+`--pitch 7v7-half` (for `demo --offline` and `calibrate`) replays a 7v7 match
+played across half a full-size pitch. The match limit is solid, the full-size
+markings are faint decoration, and the keeper rule uses a 10 m zone around the
+small goals instead of the penalty area. See [the walkthrough](docs/extract.md#seven-a-side-across-half-a-pitch).
 
 ## Limits
 

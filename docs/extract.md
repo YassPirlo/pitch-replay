@@ -52,6 +52,7 @@ capped at 30 fps.
 | `[` / `]` | Preview previous / next source frame |
 | A | Add a keyframe at the previewed frame (clicking also adds it) |
 | Delete | Remove an uncalibratable keyframe; one is always retained |
+| M | Measure mode: click to read a ground position in metres |
 | S / Esc | Save / save and quit |
 
 Flow pre-placement is a suggestion: **blue hollow** points are unconfirmed;
@@ -81,6 +82,45 @@ interpolation. Limits default to 8 s between anchors, 3 s extrapolation and 3 m
 estimated error. No rows are produced without a trusted mapping. Unusable
 segments distinguish `reason: "shot"` (camera away) from `"mapping"` (no pitch
 mapping). Old segments without a reason keep the camera-away display.
+
+## Seven-a-side across half a pitch
+
+`calibrate --pitch 7v7-half` describes a 7v7 match played across one half of a
+full-size pitch. The default stays `11v11`. The layout is saved in the
+calibration file; `extract` reads it from there.
+
+```sh
+uv run --no-editable --extra extract pitch-replay calibrate YOUR_CLIP.mp4 -o build/calibration.json --pitch 7v7-half
+uv run --no-editable --extra extract pitch-replay calibrate YOUR_CLIP.mp4 -o build/calibration.json --near-limit 24.5 --goal-centre -0.9
+uv run --no-editable --extra extract pitch-replay extract YOUR_CLIP.mp4 -o build/tracking --calibration build/calibration.json --min-grass 0.25
+```
+
+Two notions are separate. The **calibration reference** is the painted white
+half pitch: x spans the full-size width (68 m), y half its length (52.5 m), and
+the origin is its centre. `--pitch-length` and `--pitch-width` always give the
+**full-size** pitch. The **play area** runs from the full-size goal line to
+`--near-limit` (default: the halfway line, y = +26.25). `--goal-centre` is the y
+of both small goals (default: middle of the play area) and `--goal-width` their
+width (default 5 m, provisional). Running `calibrate` again on a saved file with
+these options changes only them: clicks and mapping stay the same. Changing
+`--pitch-length` or `--pitch-width` does move the landmarks.
+
+Click only white markings. Cones, blue lines and the small goals can move, so
+none of them is a landmark. Yellow overlay lines are the white reference; blue
+ones are the match limit and small goals.
+
+To find the two values, press **M** on a fitted keyframe, then click the base of
+a cone or goal post: its position in metres appears in the window and in the
+terminal. M again returns to placing landmarks. Measures are not saved.
+
+In this layout people more than 1 m outside the play area are dropped, so a
+substitute standing closer than that can remain. An outlier kit belongs to a
+goalkeeper within 10 m (provisional) of a small goal mouth and to the referee
+elsewhere. Torso sampling keeps yellow shirts that the 11v11 grass filter would
+discard. `--pitch-weights` supports 11v11 only.
+
+`extract --min-grass` (default 0.35) is the smallest share of grass, as the
+median over a shot, for it to count as a wide shot. Lower it for night footage.
 
 ## Detection, roles and ball
 

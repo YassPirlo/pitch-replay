@@ -10,7 +10,7 @@ from kloppy.exceptions import KloppyError
 
 from .export import render_video
 from .importers import import_open_data
-from .pitch import PRESETS
+from .pitch import PRESETS, preset
 from .renderer import RenderOptions
 from .stats import summary
 from .synthetic import synthetic_clip
@@ -38,6 +38,7 @@ def _parser():
     demo = sub.add_parser("demo", help="download open data, or use the offline demo")
     demo.add_argument("--offline", action="store_true")
     demo.add_argument("--no-view", action="store_true")
+    demo.add_argument("--pitch", choices=PRESETS, default="11v11")
     demo.add_argument("-o", type=Path, default=Path("build/demo"))
     importer = sub.add_parser("import", help="import open tracking data")
     importer.add_argument("provider", choices=("metrica", "skillcorner"))
@@ -195,7 +196,9 @@ def main(argv: list[str] | None = None) -> int:
         args = _parser().parse_args(argv)
         if args.command == "demo":
             if args.offline:
-                clip = synthetic_clip()
+                clip = synthetic_clip(pitch=preset(args.pitch))
+            elif args.pitch != "11v11":
+                raise ValueError(f"demo --pitch {args.pitch} requires --offline")
             else:
                 try:
                     clip = import_open_data("metrica", 1, end_s=10.0)

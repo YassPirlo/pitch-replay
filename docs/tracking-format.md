@@ -110,6 +110,20 @@ is NaN for unknown uncertainty (four-point anchors or one-sided propagation);
 reports average finite estimates only and count unknown usable frames.
 
 
+## Pitch layout
+
+`match.json` and calibration files may contain `pitch`, an object with `name`
+(`"11v11"` or `"7v7-half"`), `near_limit_y`, `goal_centre_y` and `goal_width`
+(metres, or null for the default). Files without it are 11v11. Readers older
+than this field reject files that contain it.
+
+In `7v7-half`, `pitch_length` is the x extent (the full-size pitch's width) and
+`pitch_width` the y extent (half its length) of the painted reference, whose
+centre is the origin. The play area spans y from `-pitch_width/2` to
+`near_limit_y`; camera polygons, heatmaps, space control and line margins use it
+in place of the pitch rectangle. Only the play area depends on `near_limit_y`.
+`MatchMeta.spec` combines these values into a `pitch_replay.pitch.PitchSpec`.
+
 ## Optional camera view and attacking direction
 
 `match.json` may contain `home_attacks`: `"left"`, `"right"` or null (the old-file
