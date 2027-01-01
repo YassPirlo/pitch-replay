@@ -208,6 +208,16 @@ class CalibrationSession:
         if self.keyframe_frames and frame == self.keyframe_frames[self.current]:
             self.remove(name)
 
+    def measure(self, frame: int, px: float, py: float) -> tuple[float, float]:
+        """Ground position in metres of an image point; never edits the calibration."""
+        H = self.status().get(frame, {}).get("H")
+        if H is None:
+            raise CalibrationError("measuring needs a calibrated keyframe")
+        x, y = project(H, [(px, py)])[0]
+        if not np.isfinite([x, y]).all():
+            raise CalibrationError("this point is not on the ground")
+        return float(x), float(y)
+
     def status(self) -> dict:
         result = {}
         table = self.table
@@ -354,6 +364,8 @@ def _run_calibrate(reader, out, every_s=4.0, max_frames=None, pitch=None):
         spec, table = session.calibration.spec, session.table
         names = canonical_landmarks(table)
         drawn, running = 0, True
+        # Measure mode: marks are (frame, image point, label) and stay unsaved.
+        measuring, marks, measured = False, [], "click the base of an object"
         chosen = session.keyframe_frames[0]
         decoded_frame = None
         decoded = None
@@ -421,6 +433,9 @@ def _run_calibrate(reader, out, every_s=4.0, max_frames=None, pitch=None):
                         chosen = max(0, chosen - 1)
                     elif key == pygame.K_RIGHTBRACKET:
                         chosen = min(info.n_frames - 1, chosen + 1)
+                    elif key == pygame.K_m:
+                        measuring, marks = not measuring, []
+                        measured = "click the base of an object"
                     elif key == pygame.K_a:
                         session.add_keyframe(chosen)
                 elif event.type == pygame.MOUSEWHEEL:
@@ -435,7 +450,18 @@ def _run_calibrate(reader, out, every_s=4.0, max_frames=None, pitch=None):
                         view.zoom_at(event.pos, 1.25 if event.button == 4 else 0.8)
                     elif event.button == 1:
                         point = view.to_image(event.pos)
-                        if point is not None:
+                        if point is not None and measuring:
+                            try:
+                                mx, my = session.measure(chosen, *point)
+                                measured = f"x = {mx:+.2f} m, y = {my:+.2f} m"
+                                marks.append((chosen, point, f"{mx:+.2f}, {my:+.2f}"))
+                                print(
+                                    f"Frame {reader.first + chosen}: {measured}",
+                                    flush=True,
+                                )
+                            except CalibrationError as exc:
+                                measured = str(exc)
+                        elif point is not None:
                             session.place_on_frame(chosen, *point)
                         elif event.pos[0] > sw - 350:
                             name = min(
@@ -493,6 +519,23 @@ def _run_calibrate(reader, out, every_s=4.0, max_frames=None, pitch=None):
                         font.render(short, True, colour), (pos[0] + 7, pos[1] - 10)
                     )
                 screen.set_clip(None)
+            if marks:
+                screen.set_clip(pygame.Rect(*view.rect))
+                for frame, point, text in marks:
+                    if frame == chosen:
+                        u, v = map(round, view.to_screen(point))
+                        for a, b in (((-7, 0), (7, 0)), ((0, -7), (0, 7))):
+                            pygame.draw.line(
+                                screen,
+                                (255, 120, 220),
+                                (u + a[0], v + a[1]),
+                                (u + b[0], v + b[1]),
+                                2,
+                            )
+                        screen.blit(
+                            font.render(text, True, (255, 120, 220)), (u + 9, v - 16)
+                        )
+                screen.set_clip(None)
             for line in spec.markings():
                 pygame.draw.lines(
                     screen,
@@ -539,7 +582,12 @@ def _run_calibrate(reader, out, every_s=4.0, max_frames=None, pitch=None):
                     f"Frame {reader.first + chosen} | keyframe {session.current + 1} of {len(session.keyframe_frames)} | {state}: {detail}",
                     (12, 15),
                 ),
-                (f"Active: {session.active_landmark} | FAR/TOP = negative y", (12, 40)),
+                (
+                    f"MEASURE (M to leave): {measured}"
+                    if measuring
+                    else f"Active: {session.active_landmark} | FAR/TOP = negative y",
+                    (12, 40),
+                ),
                 (
                     "Tab landmark | click place/confirm | Shift+arrows nudge | Enter confirm keyframe | Backspace undo",
                     (12, sh - 100),
@@ -549,7 +597,7 @@ def _run_calibrate(reader, out, every_s=4.0, max_frames=None, pitch=None):
                     (12, sh - 75),
                 ),
                 (
-                    "Wheel zoom at cursor | middle-drag pan | yellow filled = confirmed | blue hollow = pre-placed",
+                    "Wheel zoom at cursor | middle-drag pan | M measure in metres | yellow filled = confirmed | blue hollow = pre-placed",
                     (12, sh - 50),
                 ),
             ]
